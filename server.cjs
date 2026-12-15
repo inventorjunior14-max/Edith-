@@ -39,13 +39,77 @@ async function supabaseRequest(url, options = {}) {
   const result = await response.text();
 
   if (!response.ok) {
-    throw new Error(
-      `Supabase error ${response.status}: ${result}`
-    );
+    throw new Error(`Supabase error ${response.status}: ${result}`);
   }
 
   return result ? JSON.parse(result) : [];
 }
+
+// ------------------------------
+// VERIFY SUPABASE USER
+// ------------------------------
+
+async function verifyUser(req, res, next) {
+  try {
+    const authorization = req.headers.authorization || '';
+
+    if (!authorization.startsWith('Bearer ')) {
+      return res.status(401).json({
+        error: 'Please sign in to EDITH.'
+      });
+    }
+
+    const token = authorization.slice(7).trim();
+
+    if (!token) {
+      return res.status(401).json({
+        error: 'Missing access token.'
+      });
+    }
+
+    const response = await fetch(
+      `${SUPABASE_URL.replace(/\/$/, '')}/auth/v1/user`,
+      {
+        method: 'GET',
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${token}`
+        }
+      }
+    );
+
+    if (!response.ok) {
+      return res.status(401).json({
+        error: 'Your login has expired. Please sign in again.'
+      });
+    }
+
+    const user = await response.json();
+
+    if (!user || !user.id) {
+      return res.status(401).json({
+        error: 'Could not verify your account.'
+      });
+    }
+
+    // Use the verified Supabase ID only.
+    req.userId = user.id;
+    req.userEmail = user.email;
+
+    next();
+
+  } catch (error) {
+    console.error('Authentication error:', error.message);
+
+    res.status(401).json({
+      error: 'Authentication failed.'
+    });
+  }
+}
+
+// ------------------------------
+// MEMORY URL
+// ------------------------------
 
 function memoryURL(params) {
   const url = new URL(
@@ -63,10 +127,10 @@ function memoryURL(params) {
 // LOAD PERMANENT FACTS
 // ------------------------------
 
-async function loadMemories(sessionId) {
+async function loadMemories(userId) {
   const url = memoryURL({
     select: 'memory_key,memory_value',
-    user_id: `eq.${sessionId}`,
+    user_id: `eq.${userId}`,
     memory_key: 'not.like.chat_*',
     order: 'created_at.asc',
     limit: '100'
@@ -76,20 +140,19 @@ async function loadMemories(sessionId) {
 }
 
 // ------------------------------
-// LOAD OLD CONVERSATIONS
+// LOAD CHAT HISTORY
 // ------------------------------
 
-async function loadHistory(sessionId) {
+async function loadHistory(userId) {
   const url = memoryURL({
     select: 'memory_key,memory_value,created_at',
-    user_id: `eq.${sessionId}`,
+    user_id: `eq.${userId}`,
     memory_key: 'like.chat_*',
     order: 'created_at.desc',
     limit: String(MAX_HISTORY)
   });
 
   const rows = await supabaseRequest(url);
-
   const history = [];
 
   for (const row of rows.reverse()) {
@@ -107,19 +170,9 @@ async function loadHistory(sessionId) {
             content: saved.assistant
           }
         );
-      } else if (
-        row.memory_key.endsWith('_user') ||
-        row.memory_key.endsWith('_assistant')
-      ) {
-        history.push({
-          role: row.memory_key.endsWith('_user')
-            ? 'user'
-            : 'assistant',
-          content: row.memory_value
-        });
       }
     } catch {
-      console.error('Could not read a saved memory.');
+      console.error('Could not read saved conversation.');
     }
   }
 
@@ -130,17 +183,15 @@ async function loadHistory(sessionId) {
 // SAVE CONVERSATION
 // ------------------------------
 
-async function saveConversation(sessionId, userText, reply) {
-  const timestamp = new Date().toISOString();
-
+async function saveConversation(userId, userText, reply) {
   const record = {
-    user_id: sessionId,
+    user_id: userId,
     memory_key: `chat_${Date.now()}_${crypto.randomUUID()}`,
     memory_value: JSON.stringify({
       user: userText,
       assistant: reply
     }),
-    created_at: timestamp
+    created_at: new Date().toISOString()
   };
 
   const url = memoryURL({
@@ -160,7 +211,7 @@ async function saveConversation(sessionId, userText, reply) {
 // EDITH CHAT API
 // ------------------------------
 
-app.post('/api/chat', async (req, res) => {
+app.post('/api/chat', verifyUser, async (req, res) => {
   try {
     const { message, image } = req.body;
 
@@ -176,26 +227,26 @@ app.post('/api/chat', async (req, res) => {
       });
     }
 
-    const sessionId = String(
-      req.body.sessionId || 'edith-user'
-    ).slice(0, 128);
+    // Identity comes from verified Supabase login.
+    // Never trust a browser-supplied sessionId.
+    const userId = req.userId;
 
     let history = [];
     let facts = [];
     let memoryAvailable = false;
 
-    // Retrieve permanent memory
     try {
       [history, facts] = await Promise.all([
-        loadHistory(sessionId),
-        loadMemories(sessionId)
+        loadHistory(userId),
+        loadMemories(userId)
       ]);
 
       memoryAvailable = true;
+
     } catch (error) {
       console.error('Memory loading failed:', error.message);
 
-      history = conversations.get(sessionId) || [];
+      history = conversations.get(userId) || [];
     }
 
     const savedFacts = facts.map(fact =>
@@ -209,7 +260,9 @@ app.post('/api/chat', async (req, res) => {
 IDENTITY:
 Your name is EDITH.
 Your creator is Lumonko Daniel.
-Address him as Creator when appropriate.
+The verified account owner is ${req.userEmail || 'the signed-in user'}.
+Address your creator as Creator when appropriate.
+Do not claim that every account user is your creator.
 
 PERSONALITY:
 Be friendly, intelligent and respectful.
@@ -258,6 +311,7 @@ Always be helpful, honest and safe.`
           }
         ]
       };
+
     } else {
       userMessage = {
         role: 'user',
@@ -289,14 +343,11 @@ Always be helpful, honest and safe.`
               type: 'browser_search'
             }
           ],
-          tool_choice: searchNeeded
-            ? 'required'
-            : 'auto',
+          tool_choice: searchNeeded ? 'required' : 'auto',
           reasoning_effort: 'low',
           max_completion_tokens: 2048
         };
 
-    // Ask Groq AI
     const response = await fetch(
       'https://api.groq.com/openai/v1/chat/completions',
       {
@@ -327,7 +378,6 @@ Always be helpful, honest and safe.`
 
     const userText = message || 'User sent an image.';
 
-    // Update recent conversation
     history.push(
       {
         role: 'user',
@@ -341,19 +391,14 @@ Always be helpful, honest and safe.`
 
     history = history.slice(-MAX_HISTORY * 2);
 
-    conversations.set(sessionId, history);
+    conversations.set(userId, history);
 
-    // Save permanently
     let memorySaved = false;
 
     try {
-      await saveConversation(
-        sessionId,
-        userText,
-        reply
-      );
-
+      await saveConversation(userId, userText, reply);
       memorySaved = true;
+
     } catch (error) {
       console.error('Memory saving failed:', error.message);
     }
@@ -377,16 +422,14 @@ Always be helpful, honest and safe.`
 // RESET CHAT HISTORY
 // ------------------------------
 
-app.post('/api/reset', async (req, res) => {
-  const sessionId = String(
-    req.body.sessionId || 'edith-user'
-  ).slice(0, 128);
+app.post('/api/reset', verifyUser, async (req, res) => {
+  const userId = req.userId;
 
-  conversations.delete(sessionId);
+  conversations.delete(userId);
 
   try {
     const url = memoryURL({
-      user_id: `eq.${sessionId}`,
+      user_id: `eq.${userId}`,
       memory_key: 'like.chat_*'
     });
 
@@ -434,6 +477,7 @@ app.use((req, res, next) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(
-    `EDITH AI with permanent memory running on port ${PORT}`
+    `EDITH AI with verified login and permanent memory running on port ${PORT}`
   );
 });
+  
