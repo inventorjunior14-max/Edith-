@@ -1,4 +1,11 @@
 
+import { createClient } from "@supabase/supabase-js";
+
+const SUPABASE_URL = "https://qeecgkzeqxywhtlqulkb.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_Yv57RqzYgsp1wYvoFEXaJg_vlKRBvtQ";
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
 const app = document.querySelector("#app");
 
 app.innerHTML = `
@@ -13,7 +20,7 @@ body {
 }
 
 #edith {
-  height: 100dvh;
+  min-height: 100dvh;
   max-width: 700px;
   margin: auto;
   display: flex;
@@ -41,10 +48,64 @@ header p {
   letter-spacing: 2px;
 }
 
+#authBox {
+  padding: 24px;
+  margin: auto;
+  width: 100%;
+  max-width: 430px;
+}
+
+#authBox h2 {
+  text-align: center;
+  color: #ffca62;
+}
+
+.authInput {
+  display: block;
+  width: 100%;
+  padding: 14px;
+  margin: 12px 0;
+  border-radius: 12px;
+  border: 1px solid #bd8439;
+  background: #17110c;
+  color: white;
+  outline: none;
+}
+
+.authButton {
+  width: 100%;
+  border-radius: 12px;
+  height: 48px;
+  margin-top: 10px;
+  background: #6c211b;
+  color: #ffd477;
+  border: 1px solid #d99c43;
+  font-size: 16px;
+}
+
+#switchAuth {
+  display: block;
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: #f5c76a;
+  margin-top: 15px;
+  font-size: 14px;
+}
+
+#authStatus {
+  text-align: center;
+  color: #d69b54;
+  font-size: 13px;
+  margin-top: 15px;
+  overflow-wrap: anywhere;
+}
+
 #messages {
   flex: 1;
   overflow-y: auto;
   padding: 15px;
+  min-height: 200px;
 }
 
 .message {
@@ -92,6 +153,10 @@ header p {
 }
 
 button {
+  cursor: pointer;
+}
+
+#sendBtn, #webBtn, #logoutBtn {
   width: 46px;
   height: 46px;
   border-radius: 50%;
@@ -99,6 +164,14 @@ button {
   background: #6c211b;
   color: #ffd477;
   font-size: 19px;
+}
+
+#logoutBtn {
+  width: auto;
+  height: auto;
+  padding: 8px 14px;
+  border-radius: 20px;
+  font-size: 12px;
 }
 
 button:active {
@@ -112,6 +185,18 @@ button:active {
   color: #d69b54;
   letter-spacing: 2px;
 }
+
+#accountBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid #a66b28;
+  color: #d69b54;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 </style>
 
 <div id="edith">
@@ -120,26 +205,70 @@ button:active {
     <p>YOUR PERSONAL AI ASSISTANT</p>
   </header>
 
-  <div id="messages">
-    <div class="message edith">
-      EDITH: Hello, Creator! 👋
-      I am online. How can I help you?
-    </div>
-  </div>
+  <section id="authBox">
+    <h2 id="authTitle">CREATOR LOGIN 🔐</h2>
 
-  <div id="controls">
-    <div id="inputrow">
-      <input id="messageInput"
-        placeholder="Talk to EDITH..."
-        autocomplete="off">
+    <input id="authEmail"
+      class="authInput"
+      type="email"
+      placeholder="Your email address"
+      autocomplete="email">
 
-      <button id="webBtn" title="Search the web">🌐</button>
-      <button id="sendBtn" title="Send">➤</button>
+    <input id="authPassword"
+      class="authInput"
+      type="password"
+      placeholder="Password (at least 6 characters)"
+      autocomplete="current-password">
+
+    <button id="authSubmit" class="authButton">
+      SIGN IN
+    </button>
+
+    <button id="switchAuth">
+      Create a new account
+    </button>
+
+    <div id="authStatus"></div>
+  </section>
+
+  <section id="chatBox" style="display:none; flex:1; flex-direction:column;">
+    <div id="accountBar">
+      <span id="accountEmail"></span>
+      <button id="logoutBtn">LOG OUT</button>
     </div>
-    <div id="status">SYSTEM ONLINE</div>
-  </div>
+
+    <div id="messages">
+      <div class="message edith">
+        EDITH: Hello, Creator! 👋
+        I am online. How can I help you?
+      </div>
+    </div>
+
+    <div id="controls">
+      <div id="inputrow">
+        <input id="messageInput"
+          placeholder="Talk to EDITH..."
+          autocomplete="off">
+
+        <button id="webBtn" title="Search the web">🌐</button>
+        <button id="sendBtn" title="Send">➤</button>
+      </div>
+      <div id="status">SYSTEM ONLINE</div>
+    </div>
+  </section>
 </div>
 `;
+
+const authBox = document.querySelector("#authBox");
+const chatBox = document.querySelector("#chatBox");
+const authTitle = document.querySelector("#authTitle");
+const authEmail = document.querySelector("#authEmail");
+const authPassword = document.querySelector("#authPassword");
+const authSubmit = document.querySelector("#authSubmit");
+const switchAuth = document.querySelector("#switchAuth");
+const authStatus = document.querySelector("#authStatus");
+const accountEmail = document.querySelector("#accountEmail");
+const logoutBtn = document.querySelector("#logoutBtn");
 
 const messages = document.querySelector("#messages");
 const input = document.querySelector("#messageInput");
@@ -147,33 +276,156 @@ const sendBtn = document.querySelector("#sendBtn");
 const webBtn = document.querySelector("#webBtn");
 const statusText = document.querySelector("#status");
 
-function addMessage(text, sender) {
+let isSignUp = false;
+let currentSession = null;
+
+function showChat(session) {
+  currentSession = session;
+
+  authBox.style.display = "none";
+  chatBox.style.display = "flex";
+
+  accountEmail.textContent = session.user.email || "Signed in";
+  statusText.textContent = "SYSTEM ONLINE";
+}
+
+function showLogin() {
+  currentSession = null;
+
+  chatBox.style.display = "none";
+  authBox.style.display = "block";
+
+  authStatus.textContent = "";
+}
+
+switchAuth.addEventListener("click", () => {
+  isSignUp = !isSignUp;
+
+  authTitle.textContent = isSignUp
+    ? "CREATE YOUR EDITH ACCOUNT"
+    : "CREATOR LOGIN 🔐";
+
+  authSubmit.textContent = isSignUp
+    ? "CREATE ACCOUNT"
+    : "SIGN IN";
+
+  switchAuth.textContent = isSignUp
+    ? "Already have an account? Sign in"
+    : "Create a new account";
+
+  authPassword.autocomplete = isSignUp
+    ? "new-password"
+    : "current-password";
+
+  authStatus.textContent = "";
+});
+
+authSubmit.addEventListener("click", async () => {
+  const email = authEmail.value.trim();
+  const password = authPassword.value;
+
+  if (!email || !password) {
+    authStatus.textContent = "Enter your email and password.";
+    return;
+  }
+
+  if (password.length < 6) {
+    authStatus.textContent = "Password must be at least 6 characters.";
+    return;
+  }
+
+  authSubmit.disabled = true;
+  authStatus.textContent = "PLEASE WAIT...";
+
+  try {
+    if (isSignUp) {
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password
+      });
+
+      if (error) throw error;
+
+      if (data.session) {
+        showChat(data.session);
+      } else {
+        authStatus.textContent =
+          "Account created! Check your email to confirm, then sign in.";
+      }
+    } else {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password
+      });
+
+      if (error) throw error;
+
+      showChat(data.session);
+    }
+  } catch (error) {
+    authStatus.textContent = error.message;
+  } finally {
+    authSubmit.disabled = false;
+  }
+});
+
+logoutBtn.addEventListener("click", async () => {
+  const { error } = await supabase.auth.signOut();
+
+  if (error) {
+    statusText.textContent = "LOGOUT FAILED";
+    return;
+  }
+
+  showLogin();
+});
+
+supabase.auth.onAuthStateChange((event, session) => {
+  if (session) {
+    showChat(session);
+  } else {
+    showLogin();
+  }
+});
+
+async function addMessage(text, sender) {
   const message = document.createElement("div");
   message.className = "message " + sender;
+
   message.textContent =
     (sender === "edith" ? "EDITH: " : "YOU: ") + text;
 
   messages.appendChild(message);
   messages.scrollTop = messages.scrollHeight;
+
   return message;
 }
 
 async function sendMessage(text, webSearch = false) {
   if (!text.trim()) return;
 
+  if (!currentSession) {
+    showLogin();
+    return;
+  }
+
   addMessage(text, "user");
   input.value = "";
   statusText.textContent = "EDITH IS THINKING...";
 
-  const loading = addMessage("Thinking...", "edith");
+  const loading = await addMessage("Thinking...", "edith");
 
   try {
     const response = await fetch("/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${currentSession.access_token}`
+      },
       body: JSON.stringify({
         message: text,
-        webSearch: webSearch
+        webSearch,
+        sessionId: currentSession.user.id
       })
     });
 
@@ -188,8 +440,7 @@ async function sendMessage(text, webSearch = false) {
       data.response ||
       data.answer ||
       data.content ||
-      data.message ||
-      data.choices?.[0]?.message?.content;
+      data.message;
 
     if (!reply) throw new Error("Empty response");
 
@@ -199,7 +450,7 @@ async function sendMessage(text, webSearch = false) {
 
   } catch (error) {
     loading.textContent =
-      "EDITH: I cannot connect to my AI server. Check that the server is running.";
+      "EDITH: I cannot connect to my AI server. Please try again.";
 
     statusText.textContent = "CONNECTION ERROR";
     console.error(error);
@@ -220,5 +471,19 @@ input.addEventListener("keydown", event => {
   }
 });
 
-console.log("EDITH AI online.");
+supabase.auth.getSession().then(({ data, error }) => {
+  if (error) {
+    console.error("Session error:", error.message);
+    showLogin();
+    return;
+  }
 
+  if (data.session) {
+    showChat(data.session);
+  } else {
+    showLogin();
+  }
+});
+
+console.log("EDITH AI authentication interface online.");
+  
