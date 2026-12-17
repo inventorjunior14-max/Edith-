@@ -8,20 +8,18 @@ const app = express();
 app.use(express.json({ limit: "20mb" }));
 
 const PORT = process.env.PORT || 3000;
+const GROQ_API_KEY = process.env.GROQ_API_KEY;
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_PUBLISHABLE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY;
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY;
-const GROQ_API_KEY = process.env.GROQ_API_KEY;
 
 const CREATOR_EMAIL = "inventorjunior14@gmail.com";
-const TABLE = "edith_memory";
+const MEMORY_TABLE = "edith_memory";
 
-async function identifyUser(req) {
+async function getUser(req) {
   const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
 
-  if (!token || !SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
-    throw new Error("Please sign in to EDITH again.");
-  }
+  if (!token) throw new Error("Please sign in first.");
 
   const response = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
     headers: {
@@ -30,25 +28,18 @@ async function identifyUser(req) {
     }
   });
 
-  if (!response.ok) {
-    throw new Error("Your login could not be verified. Please sign in again.");
-  }
+  if (!response.ok) throw new Error("Login verification failed.");
 
   const user = await response.json();
-  const email = (user.email || "").toLowerCase();
 
   return {
     id: user.id,
-    email,
-    isCreator: email === CREATOR_EMAIL
+    email: (user.email || "").toLowerCase(),
+    creator: (user.email || "").toLowerCase() === CREATOR_EMAIL
   };
 }
 
-async function databaseRequest(endpoint, options = {}) {
-  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
-    throw new Error("Supabase server settings are missing.");
-  }
-
+async function database(endpoint, options = {}) {
   const response = await fetch(
     `${SUPABASE_URL}/rest/v1/${endpoint}`,
     {
@@ -62,50 +53,88 @@ async function databaseRequest(endpoint, options = {}) {
     }
   );
 
-  const text = await response.text();
+  const body = await response.text();
 
   if (!response.ok) {
-    console.error("Supabase error:", text);
-    throw new Error("EDITH could not access her memory database.");
+    console.error("Database error:", body);
+    throw new Error("EDITH memory database error.");
   }
 
-  return text ? JSON.parse(text) : [];
+  return body ? JSON.parse(body) : [];
 }
 
-async function loadMemory(userId) {
-  const ids = [userId];
-
-  // Preserve access to the earlier shared EDITH memories.
-  if (userId !== "edith-user") ids.push("edith-user");
-
+async function getMemory(userId) {
+  const ids = [userId, "edith-user"];
   const filter = ids.map(id => `"${id}"`).join(",");
-  const endpoint =
-    `${TABLE}?select=memory_key,memory_value,created_at` +
-    `&user_id=in.(${encodeURIComponent(filter)})` +
-    `&order=created_at.desc&limit=20`;
 
-  return databaseRequest(endpoint);
+  return database(
+    `${MEMORY_TABLE}?select=memory_key,memory_value` +
+    `&user_id=in.(${encodeURIComponent(filter)})` +
+    "&order=created_at.desc&limit=25"
+  );
 }
 
-async function saveConversation(userId, userMessage, assistantReply) {
-  const record = {
-    user_id: userId,
-    memory_key: `chat_${Date.now()}`,
-    memory_value: JSON.stringify({
-      user: userMessage,
-      edith: assistantReply
-    })
-  };
-
-  await databaseRequest(TABLE, {
+async function saveMemory(userId, userText, reply) {
+  await database(MEMORY_TABLE, {
     method: "POST",
     headers: { Prefer: "return=minimal" },
-    body: JSON.stringify(record)
+    body: JSON.stringify({
+      user_id: userId,
+      memory_key: `conversation_${Date.now()}`,
+      memory_value: JSON.stringify({
+        user: userText,
+        assistant: reply
+      })
+    })
   });
 }
 
 app.get("/api/health", (req, res) => {
   res.json({ online: true, assistant: "EDITH" });
+});
+
+// Search for real pictures using Wikimedia Commons.
+app.get("/api/images", async (req, res) => {
+  try {
+    const query = String(req.query.q || "").trim();
+
+    if (!query) {
+      return res.status(400).json({ error: "Enter an image search." });
+    }
+
+    const url = new URL("https://commons.wikimedia.org/w/api.php");
+    url.searchParams.set("action", "query");
+    url.searchParams.set("generator", "search");
+    url.searchParams.set("gsrsearch", query);
+    url.searchParams.set("gsrnamespace", "6");
+    url.searchParams.set("gsrlimit", "12");
+    url.searchParams.set("prop", "imageinfo");
+    url.searchParams.set("iiprop", "url");
+    url.searchParams.set("iiurlwidth", "700");
+    url.searchParams.set("format", "json");
+
+    const response = await fetch(url, {
+      headers: { "User-Agent": "EDITH-AI/1.0 (personal assistant)" }
+    });
+
+    if (!response.ok) throw new Error("Image search failed.");
+
+    const data = await response.json();
+    const pages = Object.values(data.query?.pages || {});
+
+    const images = pages
+      .filter(page => page.imageinfo?.[0]?.thumburl)
+      .map(page => ({
+        title: page.title.replace(/^File:/, ""),
+        image: page.imageinfo[0].thumburl,
+        original: page.imageinfo[0].url
+      }));
+
+    res.json({ images });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "Could not search for pictures." });
+  }
 });
 
 app.post("/api/chat", async (req, res) => {
@@ -114,37 +143,39 @@ app.post("/api/chat", async (req, res) => {
       return res.status(500).json({ error: "Groq API key is missing." });
     }
 
-    const identity = await identifyUser(req);
+    const user = await getUser(req);
     const message = String(req.body.message || "").trim();
 
     if (!message) {
       return res.status(400).json({ error: "Please enter a message." });
     }
 
-    const memory = await loadMemory(identity.id);
+    const memory = await getMemory(user.id);
 
-    const identityPrompt = identity.isCreator
-      ? "The verified user is Lumonko Daniel, your creator and inventor. Address him as Creator when natural. His verified email is inventorjunior14@gmail.com."
-      : "The user is signed in, but is not your verified creator. Never call this user your creator.";
+    const identity = user.creator
+      ? "The verified user is Lumonko Daniel, your creator. Address him as Creator."
+      : "This user is not your verified creator. Do not call them Creator.";
 
     const memoryText = memory.map(item =>
       `${item.memory_key}: ${item.memory_value}`
     ).join("\n");
 
     const systemPrompt = `
-You are EDITH, a friendly and intelligent personal AI assistant created by Lumonko Daniel.
+You are EDITH, a friendly, intelligent personal AI assistant.
 
-${identityPrompt}
+${identity}
+
+Your creator is Lumonko Daniel.
+Creator email: ${CREATOR_EMAIL}
 
 Rules:
 - Use simple English and short answers.
-- Remember useful conversation context provided below.
-- Never invent facts, links, images, or sources.
-- If you do not know something, say so.
-- Help the user learn and build projects safely.
-- Do not claim to display an image unless an actual image is supplied.
+- Remember the conversation context below.
+- Never invent facts, image links, or sources.
+- Do not claim you have displayed pictures unless pictures were actually returned.
+- Be helpful, respectful and safe.
 
-Saved conversation memory:
+Previous memory:
 ${memoryText}
 `;
 
@@ -163,7 +194,7 @@ ${memoryText}
             { role: "user", content: message }
           ],
           temperature: 0.6,
-          max_tokens: 700
+          max_tokens: 800
         })
       }
     );
@@ -172,40 +203,38 @@ ${memoryText}
 
     if (!response.ok) {
       console.error("Groq error:", result);
-      return res.status(502).json({
-        error: "EDITH could not get an AI response."
-      });
+      return res.status(502).json({ error: "AI service error." });
     }
 
-    const reply =
-      result.choices?.[0]?.message?.content ||
-      "I could not create a response. Please try again.";
+    const reply = result.choices?.[0]?.message?.content ||
+      "I could not prepare an answer.";
 
     try {
-      await saveConversation(identity.id, message, reply);
-    } catch (memoryError) {
-      console.error("Memory save failed:", memoryError.message);
+      await saveMemory(user.id, message, reply);
+    } catch (error) {
+      console.error("Memory save error:", error.message);
     }
 
     res.json({
       reply,
-      creator: identity.isCreator,
-      name: identity.isCreator ? "Lumonko Daniel" : null
+      creator: user.creator,
+      creatorName: user.creator ? "Lumonko Daniel" : null
     });
 
   } catch (error) {
-    console.error("EDITH error:", error.message);
+    console.error("Chat error:", error);
     res.status(500).json({ error: error.message });
   }
 });
 
 app.use(express.static(path.join(__dirname, "dist")));
 
-app.get("*", (req, res) => {
+app.use((req, res, next) => {
+  if (req.method !== "GET") return next();
   res.sendFile(path.join(__dirname, "dist", "index.html"));
 });
 
 app.listen(PORT, () => {
-  console.log(`EDITH is online on port ${PORT}`);
+  console.log(`EDITH online on port ${PORT}`);
 });
-      
+  
