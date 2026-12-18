@@ -357,7 +357,6 @@ Is this the creator? ${user.creator ? "YES" : "NO"}.
 
 If the creator is signed in, greet him as Creator when appropriate.
 Never claim another user is the creator.
-
 Use simple English and short answers.
 Be helpful, respectful and honest.
 Never invent facts.
@@ -466,6 +465,51 @@ ${memoryText}
     res.status(500).json({
       success: false,
       error: error.message || "Something went wrong."
+    });
+  }
+});
+
+// ========================================
+// EDITH AI IMAGE GENERATOR
+// ========================================
+
+app.post("/api/generate-image", async (req, res) => {
+  try {
+    const user = await getUser(req);
+
+    const prompt = String(req.body.prompt || "").trim();
+
+    if (!prompt) {
+      return res.status(400).json({
+        success: false,
+        error: "Please describe the image."
+      });
+    }
+
+    if (prompt.length > 1000) {
+      return res.status(400).json({
+        success: false,
+        error: "Image description is too long."
+      });
+    }
+
+    const imageUrl =
+      "https://image.pollinations.ai/prompt/" +
+      encodeURIComponent(prompt) +
+      "?width=768&height=768&safe=true";
+
+    res.json({
+      success: true,
+      assistant: "EDITH",
+      creator: user.creator,
+      imageUrl,
+      message: "Your image is ready to generate!"
+    });
+
+  } catch (error) {
+    res.status(401).json({
+      success: false,
+      error: "Please log in before generating images."
     });
   }
 });
