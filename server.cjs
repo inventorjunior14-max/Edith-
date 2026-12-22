@@ -228,8 +228,9 @@ app.post("/api/memory", async (req, res) => {
 
 
 
+
 // ========================================
-// EDITH IMAGE SEARCH - VERSION 3
+// EDITH IMAGE SEARCH - OPENVERSE
 // ========================================
 
 app.get("/api/images", async (req, res) => {
@@ -239,102 +240,73 @@ app.get("/api/images", async (req, res) => {
     if (!query) {
       return res.status(400).json({
         success: false,
-        version: "3",
         error: "Enter an image search."
       });
     }
 
+    if (query.length > 150) {
+      return res.status(400).json({
+        success: false,
+        error: "Search is too long."
+      });
+    }
+
     const params = new URLSearchParams({
-      action: "query",
-      list: "search",
-      srsearch: query,
-      srnamespace: "6",
-      srlimit: "12",
-      srprop: "title",
-      format: "json"
+      q: query,
+      page_size: "12"
     });
 
     const response = await fetch(
-      "https://commons.wikimedia.org/w/api.php?" + params,
+      "https://api.openverse.org/v1/images/?" + params,
       {
         headers: {
-          "User-Agent": "EDITH-AI/3.0 (image search)"
+          Accept: "application/json"
         },
-        signal: AbortSignal.timeout(15000)
+        signal: AbortSignal.timeout(20000)
       }
     );
 
-    if (!response.ok) {
-      throw new Error("Image provider returned HTTP " + response.status);
-    }
-
     const data = await response.json();
 
-    if (data.error) {
-      throw new Error(data.error.info || "Image provider error.");
+    if (!response.ok) {
+      console.error("Openverse error:", data);
+
+      return res.status(503).json({
+        success: false,
+        error: "Image provider is temporarily unavailable."
+      });
     }
 
-    const pages = data.query?.search || [];
-
-    const images = await Promise.all(
-      pages.slice(0, 12).map(async page => {
-        const infoParams = new URLSearchParams({
-          action: "query",
-          titles: page.title,
-          prop: "imageinfo",
-          iiprop: "url",
-          iiurlwidth: "700",
-          format: "json"
-        });
-
-        const infoResponse = await fetch(
-          "https://commons.wikimedia.org/w/api.php?" + infoParams,
-          {
-            headers: {
-              "User-Agent": "EDITH-AI/3.0 (image search)"
-            },
-            signal: AbortSignal.timeout(15000)
-          }
-        );
-
-        if (!infoResponse.ok) return null;
-
-        const infoData = await infoResponse.json();
-        const imagePage = Object.values(
-          infoData.query?.pages || {}
-        )[0];
-
-        const imageInfo = imagePage?.imageinfo?.[0];
-
-        if (!imageInfo) return null;
-
-        return {
-          title: page.title,
-          url: imageInfo.thumburl || imageInfo.url
-        };
-      })
-    );
-
-    const results = images.filter(Boolean);
+    const images = (data.results || [])
+      .filter(item => item.url && !item.mature)
+      .map(item => ({
+        title: item.title || "Untitled image",
+        url: item.url,
+        thumbnail: item.thumbnail || item.url,
+        creator: item.creator || "Unknown",
+        license: item.license || "Unknown",
+        source: item.foreign_landing_url || item.detail_url
+      }));
 
     return res.json({
       success: true,
-      version: "3",
+      version: "4",
       query,
-      totalResults: results.length,
-      images: results
+      totalResults: images.length,
+      images
     });
 
   } catch (error) {
-    console.error("EDITH image search V3:", error);
+    console.error("EDITH Openverse search:", error);
 
     return res.status(503).json({
       success: false,
-      version: "3",
-      error: error.message
+      error: "Image search failed. Please try again."
     });
   }
 });
+
+
 
 
 // ========================================
