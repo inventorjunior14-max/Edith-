@@ -227,8 +227,9 @@ app.post("/api/memory", async (req, res) => {
 });
 
 
+
 // ========================================
-// EDITH IMAGE SEARCH - DIAGNOSTIC VERSION
+// EDITH IMAGE SEARCH - VERSION 3
 // ========================================
 
 app.get("/api/images", async (req, res) => {
@@ -238,66 +239,103 @@ app.get("/api/images", async (req, res) => {
     if (!query) {
       return res.status(400).json({
         success: false,
+        version: "3",
         error: "Enter an image search."
       });
     }
 
     const params = new URLSearchParams({
       action: "query",
-      generator: "search",
-      gsrsearch: query,
-      gsrnamespace: "6",
-      gsrlimit: "12",
-      prop: "imageinfo",
-      iiprop: "url",
-      iiurlwidth: "700",
-      format: "json",
-      formatversion: "2"
+      list: "search",
+      srsearch: query,
+      srnamespace: "6",
+      srlimit: "12",
+      srprop: "title",
+      format: "json"
     });
 
     const response = await fetch(
       "https://commons.wikimedia.org/w/api.php?" + params,
       {
         headers: {
-          "User-Agent": "EDITH-AI/3.0"
-        }
+          "User-Agent": "EDITH-AI/3.0 (image search)"
+        },
+        signal: AbortSignal.timeout(15000)
       }
     );
 
-    const data = await response.json();
-
-    if (!response.ok || data.error) {
-      throw new Error(
-        data.error?.info || "Image provider unavailable."
-      );
+    if (!response.ok) {
+      throw new Error("Image provider returned HTTP " + response.status);
     }
 
-    const pages = data.query?.pages || [];
+    const data = await response.json();
 
-    const images = pages.map(page => ({
-      title: page.title,
-      url:
-        page.imageinfo?.[0]?.thumburl ||
-        page.imageinfo?.[0]?.url ||
-        null
-    })).filter(item => item.url);
+    if (data.error) {
+      throw new Error(data.error.info || "Image provider error.");
+    }
 
-    res.json({
+    const pages = data.query?.search || [];
+
+    const images = await Promise.all(
+      pages.slice(0, 12).map(async page => {
+        const infoParams = new URLSearchParams({
+          action: "query",
+          titles: page.title,
+          prop: "imageinfo",
+          iiprop: "url",
+          iiurlwidth: "700",
+          format: "json"
+        });
+
+        const infoResponse = await fetch(
+          "https://commons.wikimedia.org/w/api.php?" + infoParams,
+          {
+            headers: {
+              "User-Agent": "EDITH-AI/3.0 (image search)"
+            },
+            signal: AbortSignal.timeout(15000)
+          }
+        );
+
+        if (!infoResponse.ok) return null;
+
+        const infoData = await infoResponse.json();
+        const imagePage = Object.values(
+          infoData.query?.pages || {}
+        )[0];
+
+        const imageInfo = imagePage?.imageinfo?.[0];
+
+        if (!imageInfo) return null;
+
+        return {
+          title: page.title,
+          url: imageInfo.thumburl || imageInfo.url
+        };
+      })
+    );
+
+    const results = images.filter(Boolean);
+
+    return res.json({
       success: true,
+      version: "3",
       query,
-      totalResults: images.length,
-      images
+      totalResults: results.length,
+      images: results
     });
 
   } catch (error) {
-    console.error("EDITH image search:", error);
+    console.error("EDITH image search V3:", error);
 
-    res.status(500).json({
+    return res.status(503).json({
       success: false,
+      version: "3",
       error: error.message
     });
   }
 });
+
 
 // ========================================
 // CHAT WITH EDITH
