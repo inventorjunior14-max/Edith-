@@ -227,9 +227,9 @@ app.post("/api/memory", async (req, res) => {
 });
 
 
- // ========================================
- // IMAGE SEARCH - IMPROVED
- // ========================================
+// ========================================
+// EDITH IMAGE SEARCH - DIAGNOSTIC VERSION
+// ========================================
 
 app.get("/api/images", async (req, res) => {
   try {
@@ -242,76 +242,39 @@ app.get("/api/images", async (req, res) => {
       });
     }
 
-    if (process.env.IMAGE_SEARCH_ENABLED !== "true") {
-      return res.status(503).json({
-        success: false,
-        error: "Image search is disabled."
-      });
-    }
-
-    const searchUrl =
-      "https://commons.wikimedia.org/w/api.php?" +
-      new URLSearchParams({
-        action: "query",
-        list: "search",
-        srsearch: query,
-        srnamespace: "6",
-        srlimit: "12",
-        format: "json"
-      });
-
-    const searchResponse = await fetch(searchUrl, {
-      headers: {
-        "User-Agent": "EDITH-AI/3.0 (image search)"
-      }
+    const params = new URLSearchParams({
+      action: "query",
+      generator: "search",
+      gsrsearch: query,
+      gsrnamespace: "6",
+      gsrlimit: "12",
+      prop: "imageinfo",
+      iiprop: "url",
+      iiurlwidth: "700",
+      format: "json",
+      formatversion: "2"
     });
 
-    if (!searchResponse.ok) {
-      throw new Error("Image search provider unavailable.");
-    }
-
-    const searchData = await searchResponse.json();
-
-    const results = searchData.query?.search || [];
-
-    if (!results.length) {
-      return res.json({
-        success: true,
-        images: [],
-        message: "No matching images found."
-      });
-    }
-
-    const titles = results
-      .map(item => item.title)
-      .join("|");
-
-    const imageUrl =
-      "https://commons.wikimedia.org/w/api.php?" +
-      new URLSearchParams({
-        action: "query",
-        titles,
-        prop: "imageinfo",
-        iiprop: "url",
-        iiurlwidth: "700",
-        format: "json"
-      });
-
-    const imageResponse = await fetch(imageUrl, {
-      headers: {
-        "User-Agent": "EDITH-AI/3.0 (image search)"
+    const response = await fetch(
+      "https://commons.wikimedia.org/w/api.php?" + params,
+      {
+        headers: {
+          "User-Agent": "EDITH-AI/3.0"
+        }
       }
-    });
+    );
 
-    if (!imageResponse.ok) {
-      throw new Error("Could not retrieve image information.");
+    const data = await response.json();
+
+    if (!response.ok || data.error) {
+      throw new Error(
+        data.error?.info || "Image provider unavailable."
+      );
     }
 
-    const imageData = await imageResponse.json();
+    const pages = data.query?.pages || [];
 
-    const images = Object.values(
-      imageData.query?.pages || {}
-    ).map(page => ({
+    const images = pages.map(page => ({
       title: page.title,
       url:
         page.imageinfo?.[0]?.thumburl ||
@@ -321,20 +284,20 @@ app.get("/api/images", async (req, res) => {
 
     res.json({
       success: true,
+      query,
+      totalResults: images.length,
       images
     });
 
   } catch (error) {
-    console.error("EDITH image search error:", error);
+    console.error("EDITH image search:", error);
 
     res.status(500).json({
       success: false,
-      error: "Image search failed."
+      error: error.message
     });
   }
 });
-
-
 
 // ========================================
 // CHAT WITH EDITH
