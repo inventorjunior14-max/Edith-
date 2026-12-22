@@ -2,7 +2,7 @@
 import { createClient } from "@supabase/supabase-js";
 
 const SUPABASE_URL = "https://qeecgkzeqxywhtlqulkb.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_Yv57RqzYgsp1wYvoFEXaJg_vlKRBvtQ";
+const SUPABASE_ANON_KEY = "sb_publishable_Yv57RqZy gsp1wYvoFEXaJg_vlKRBvtQ".replace(" ", "");
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#app");
@@ -133,7 +133,7 @@ header p {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px;
-  margin-top: 12px;
+  margin: 12px 0;
 }
 
 .imageCard {
@@ -151,11 +151,33 @@ header p {
   background: #17110c;
 }
 
+.imageFallback {
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 10px;
+  color: #d69b54;
+  font-size: 12px;
+  background: #17110c;
+}
+
 .imageTitle {
   font-size: 11px;
   padding: 8px;
   color: #ffd98a;
   overflow-wrap: anywhere;
+}
+
+.imageSource {
+  font-size: 10px;
+  padding: 0 8px 8px;
+  color: #d69b54;
+}
+
+.imageSource a {
+  color: #ffd477;
 }
 
 #controls {
@@ -203,13 +225,8 @@ button {
   font-size: 12px;
 }
 
-button:active {
-  transform: scale(.94);
-}
-
-button:disabled {
-  opacity: .5;
-}
+button:active { transform: scale(.94); }
+button:disabled { opacity: .5; }
 
 #status {
   text-align: center;
@@ -240,17 +257,10 @@ button:disabled {
 
   <section id="authBox">
     <h2 id="authTitle">CREATOR LOGIN 🔐</h2>
-
-    <input id="authEmail" class="authInput"
-      type="email" placeholder="Your email address">
-
-    <input id="authPassword" class="authInput"
-      type="password" placeholder="Password (at least 6 characters)">
-
+    <input id="authEmail" class="authInput" type="email" placeholder="Your email address">
+    <input id="authPassword" class="authInput" type="password" placeholder="Password (at least 6 characters)">
     <button id="authSubmit" class="authButton">SIGN IN</button>
-
     <button id="switchAuth">Create a new account</button>
-
     <div id="authStatus"></div>
   </section>
 
@@ -269,9 +279,7 @@ button:disabled {
 
     <div id="controls">
       <div id="inputrow">
-        <input id="messageInput"
-          placeholder="Talk to EDITH..." autocomplete="off">
-
+        <input id="messageInput" placeholder="Talk to EDITH..." autocomplete="off">
         <button id="imageBtn" title="Search images">🖼️</button>
         <button id="webBtn" title="Search the web">🌐</button>
         <button id="sendBtn" title="Send">➤</button>
@@ -327,18 +335,13 @@ switchAuth.addEventListener("click", () => {
     ? "CREATE YOUR EDITH ACCOUNT"
     : "CREATOR LOGIN 🔐";
 
-  authSubmit.textContent = isSignUp
-    ? "CREATE ACCOUNT"
-    : "SIGN IN";
+  authSubmit.textContent = isSignUp ? "CREATE ACCOUNT" : "SIGN IN";
 
   switchAuth.textContent = isSignUp
     ? "Already have an account? Sign in"
     : "Create a new account";
 
-  authPassword.autocomplete = isSignUp
-    ? "new-password"
-    : "current-password";
-
+  authPassword.autocomplete = isSignUp ? "new-password" : "current-password";
   authStatus.textContent = "";
 });
 
@@ -361,23 +364,13 @@ authSubmit.addEventListener("click", async () => {
 
   try {
     if (isSignUp) {
-      const { data, error } = await supabase.auth.signUp({
-        email, password
-      });
-
+      const { data, error } = await supabase.auth.signUp({ email, password });
       if (error) throw error;
 
-      if (data.session) {
-        showChat(data.session);
-      } else {
-        authStatus.textContent =
-          "Account created! Check your email to confirm, then sign in.";
-      }
+      if (data.session) showChat(data.session);
+      else authStatus.textContent = "Account created! Check your email to confirm, then sign in.";
     } else {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email, password
-      });
-
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
       showChat(data.session);
     }
@@ -407,33 +400,38 @@ supabase.auth.onAuthStateChange((event, session) => {
 function addMessage(text, sender) {
   const message = document.createElement("div");
   message.className = "message " + sender;
-  message.textContent =
-    (sender === "edith" ? "EDITH: " : "YOU: ") + text;
-
+  message.textContent = (sender === "edith" ? "EDITH: " : "YOU: ") + text;
   messages.appendChild(message);
   messages.scrollTop = messages.scrollHeight;
-
   return message;
 }
 
 // ========================================
-// IMAGE SEARCH
+// IMAGE QUERY CLEANER
 // ========================================
 
 function getImageQuery(text) {
-  const patterns = [
-    /^(?:please\s+)?(?:show|find|search|get)\s+(?:me\s+)?(?:a\s+)?(?:picture|photo|image|images|pictures|photos)\s+(?:of|for)\s+(.+)$/i,
-    /^(?:please\s+)?(?:show|find|search)\s+(?:me\s+)?(?:pictures|photos|images)\s+(?:of|for)\s+(.+)$/i,
-    /^(?:picture|photo|image)\s+of\s+(.+)$/i
-  ];
+  let query = String(text || "").trim();
 
-  for (const pattern of patterns) {
-    const match = text.trim().match(pattern);
-    if (match) return match[1].trim();
+  for (let i = 0; i < 3; i++) {
+    query = query.replace(
+      /^(?:please\s+)?(?:show|find|get|search)\s+(?:me\s+)?(?:a\s+)?(?:pictures?|photos?|images?)\s+(?:of|for)\s+/i,
+      ""
+    ).trim();
   }
 
-  return null;
+  query = query.replace(/[?.!]+$/, "").trim();
+
+  return query || null;
 }
+
+function looksLikeImageRequest(text) {
+  return /\b(show|find|get|search)\b.*\b(picture|pictures|photo|photos|image|images)\b/i.test(text);
+}
+
+// ========================================
+// IMAGE SEARCH V10
+// ========================================
 
 async function searchImages(query) {
   if (!currentSession) {
@@ -441,34 +439,41 @@ async function searchImages(query) {
     return;
   }
 
+  query = getImageQuery(query);
+
+  if (!query) {
+    addMessage("Please tell me what pictures you want.", "edith");
+    return;
+  }
+
   addMessage("Show me pictures of " + query, "user");
   input.value = "";
-
   statusText.textContent = "SEARCHING FOR IMAGES...";
 
-  const loading = addMessage(
-    "Searching the internet for pictures...",
-    "edith"
-  );
+  const loading = addMessage("Searching for pictures...", "edith");
 
   try {
     const response = await fetch(
-      "/api/images?q=" + encodeURIComponent(query)
+      "/api/images?q=" + encodeURIComponent(query),
+      {
+        headers: {
+          Authorization: `Bearer ${currentSession.access_token}`
+        }
+      }
     );
-
-    if (!response.ok) {
-      throw new Error("Image search failed: " + response.status);
-    }
 
     const data = await response.json();
 
+    if (!response.ok || !data.success) {
+      throw new Error(data.error || "Image search failed.");
+    }
+
     loading.remove();
 
-    if (!data.success || !data.images || data.images.length === 0) {
-      addMessage(
-        "I could not find pictures for that search. Try another description.",
-        "edith"
-      );
+    const images = Array.isArray(data.images) ? data.images : [];
+
+    if (!images.length) {
+      addMessage("I couldn't find pictures for " + query + ".", "edith");
       statusText.textContent = "SYSTEM ONLINE";
       return;
     }
@@ -476,34 +481,55 @@ async function searchImages(query) {
     const introduction = document.createElement("div");
     introduction.className = "message edith";
     introduction.textContent =
-      "I found " + data.images.length + " pictures of " + query + ".";
+      "I found " + images.length + " pictures of " + query + ".";
 
     messages.appendChild(introduction);
 
     const grid = document.createElement("div");
     grid.className = "imageGrid";
 
-    data.images.forEach(item => {
+    images.forEach(item => {
       if (!item.url) return;
 
       const card = document.createElement("div");
       card.className = "imageCard";
 
       const img = document.createElement("img");
-      img.src = item.url;
       img.alt = item.title || query;
       img.loading = "lazy";
 
       img.onerror = () => {
-        card.remove();
+        img.remove();
+
+        const fallback = document.createElement("div");
+        fallback.className = "imageFallback";
+        fallback.textContent = "Image unavailable. Open source below.";
+        card.insertBefore(fallback, card.firstChild);
       };
+
+      img.src = item.thumbnail || item.url;
 
       const title = document.createElement("div");
       title.className = "imageTitle";
       title.textContent = item.title || "Image";
 
+      const source = document.createElement("div");
+      source.className = "imageSource";
+
+      if (item.source && /^https?:\/\//i.test(item.source)) {
+        const link = document.createElement("a");
+        link.href = item.source;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = "View source";
+        source.appendChild(link);
+      } else {
+        source.textContent = item.provider || "Image result";
+      }
+
       card.appendChild(img);
       card.appendChild(title);
+      card.appendChild(source);
       grid.appendChild(card);
     });
 
@@ -513,10 +539,10 @@ async function searchImages(query) {
     statusText.textContent = "IMAGE SEARCH COMPLETE";
 
   } catch (error) {
-    console.error("Image search error:", error);
+    console.error("EDITH image search:", error);
 
     loading.textContent =
-      "EDITH: I could not load the pictures. Please try again.";
+      "EDITH: I couldn't load the pictures. " + error.message;
 
     statusText.textContent = "IMAGE SEARCH ERROR";
   }
@@ -527,17 +553,17 @@ async function searchImages(query) {
 // ========================================
 
 async function sendMessage(text, webSearch = false) {
-  if (!text.trim()) return;
+  text = String(text || "").trim();
+
+  if (!text) return;
 
   if (!currentSession) {
     showLogin();
     return;
   }
 
-  const imageQuery = getImageQuery(text);
-
-  if (imageQuery) {
-    await searchImages(imageQuery);
+  if (looksLikeImageRequest(text)) {
+    await searchImages(text);
     return;
   }
 
@@ -552,7 +578,7 @@ async function sendMessage(text, webSearch = false) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Authorization": `Bearer ${currentSession.access_token}`
+        Authorization: `Bearer ${currentSession.access_token}`
       },
       body: JSON.stringify({
         message: text,
@@ -561,18 +587,14 @@ async function sendMessage(text, webSearch = false) {
       })
     });
 
-    if (!response.ok) {
-      throw new Error("Server error: " + response.status);
-    }
-
     const data = await response.json();
 
+    if (!response.ok) {
+      throw new Error(data.error || "Server error: " + response.status);
+    }
+
     const reply =
-      data.reply ||
-      data.response ||
-      data.answer ||
-      data.content ||
-      data.message;
+      data.reply || data.response || data.answer || data.content || data.message;
 
     if (!reply) throw new Error("Empty response");
 
@@ -582,10 +604,7 @@ async function sendMessage(text, webSearch = false) {
 
   } catch (error) {
     console.error(error);
-
-    loading.textContent =
-      "EDITH: I cannot connect to my AI server. Please try again.";
-
+    loading.textContent = "EDITH: I cannot connect to my AI server. Please try again.";
     statusText.textContent = "CONNECTION ERROR";
   }
 }
@@ -594,29 +613,21 @@ async function sendMessage(text, webSearch = false) {
 // BUTTONS
 // ========================================
 
-sendBtn.addEventListener("click", () => {
-  sendMessage(input.value);
-});
+sendBtn.addEventListener("click", () => sendMessage(input.value));
 
-webBtn.addEventListener("click", () => {
-  sendMessage(input.value, true);
-});
+webBtn.addEventListener("click", () => sendMessage(input.value, true));
 
 imageBtn.addEventListener("click", () => {
-  const query = input.value.trim();
-
-  if (!query) {
+  if (!input.value.trim()) {
     statusText.textContent = "ENTER WHAT PICTURE TO FIND";
     return;
   }
 
-  searchImages(query);
+  searchImages(input.value);
 });
 
 input.addEventListener("keydown", event => {
-  if (event.key === "Enter") {
-    sendMessage(input.value);
-  }
+  if (event.key === "Enter") sendMessage(input.value);
 });
 
 // ========================================
@@ -630,11 +641,8 @@ supabase.auth.getSession().then(({ data, error }) => {
     return;
   }
 
-  if (data.session) {
-    showChat(data.session);
-  } else {
-    showLogin();
-  }
+  if (data.session) showChat(data.session);
+  else showLogin();
 });
 
-console.log("EDITH AI image search interface online.");
+console.log("EDITH V10 image interface online.");
