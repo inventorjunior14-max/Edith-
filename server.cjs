@@ -25,7 +25,7 @@ const conversations = new Map();
 const MAX_HISTORY = 12;
 
 // ========================================
-// CHECK CONFIGURATION
+// CONFIGURATION
 // ========================================
 
 function checkConfiguration() {
@@ -40,7 +40,7 @@ function checkConfiguration() {
 }
 
 // ========================================
-// VERIFY SIGNED-IN USER
+// VERIFY USER
 // ========================================
 
 async function getUser(req) {
@@ -70,8 +70,7 @@ async function getUser(req) {
   return {
     id: user.id,
     email: (user.email || "").toLowerCase(),
-    creator:
-      (user.email || "").toLowerCase() === CREATOR_EMAIL
+    creator: (user.email || "").toLowerCase() === CREATOR_EMAIL
   };
 }
 
@@ -104,20 +103,14 @@ async function database(endpoint, options = {}) {
 }
 
 // ========================================
-// LOAD USER MEMORY
+// MEMORY
 // ========================================
 
 async function loadMemory(userId) {
-  const rows = await database(
+  return await database(
     `${MEMORY_TABLE}?user_id=eq.${encodeURIComponent(userId)}&select=memory_key,memory_value`
   );
-
-  return rows;
 }
-
-// ========================================
-// SAVE USER MEMORY
-// ========================================
 
 async function saveMemory(userId, key, value) {
   if (
@@ -153,7 +146,7 @@ app.get("/api/health", (req, res) => {
   res.json({
     online: true,
     assistant: "EDITH",
-    version: "2.0",
+    version: "6.0",
     configured: checkConfiguration().length === 0
   });
 });
@@ -170,9 +163,7 @@ app.get("/api/me", async (req, res) => {
       success: true,
       email: user.email,
       creator: user.creator,
-      greeting: user.creator
-        ? "Hello, Creator!"
-        : "Hello!"
+      greeting: user.creator ? "Hello, Creator!" : "Hello!"
     });
   } catch (error) {
     res.status(401).json({
@@ -183,7 +174,7 @@ app.get("/api/me", async (req, res) => {
 });
 
 // ========================================
-// MEMORY: READ
+// READ MEMORY
 // ========================================
 
 app.get("/api/memory", async (req, res) => {
@@ -204,7 +195,7 @@ app.get("/api/memory", async (req, res) => {
 });
 
 // ========================================
-// MEMORY: SAVE
+// SAVE MEMORY
 // ========================================
 
 app.post("/api/memory", async (req, res) => {
@@ -226,13 +217,8 @@ app.post("/api/memory", async (req, res) => {
   }
 });
 
-
-
-
-
 // ========================================
-// EDITH IMAGE SEARCH V5
-// MULTI-PROVIDER FALLBACK
+// IMAGE SEARCH PROVIDER 1: OPENVERSE
 // ========================================
 
 async function searchOpenverse(query) {
@@ -244,13 +230,15 @@ async function searchOpenverse(query) {
   const response = await fetch(
     "https://api.openverse.org/v1/images/?" + params,
     {
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json"
+      },
       signal: AbortSignal.timeout(12000)
     }
   );
 
   if (!response.ok) {
-    throw new Error("Openverse unavailable: " + response.status);
+    throw new Error("Openverse HTTP " + response.status);
   }
 
   const data = await response.json();
@@ -263,59 +251,69 @@ async function searchOpenverse(query) {
       thumbnail: item.thumbnail || item.url,
       creator: item.creator || "Unknown",
       license: item.license || "Unknown",
-      source: item.foreign_landing_url || item.detail_url,
+      source: item.foreign_landing_url || item.detail_url || "",
       provider: "Openverse"
     }));
 }
+
+// ========================================
+// IMAGE SEARCH PROVIDER 2: WIKIMEDIA
+// ========================================
 
 async function searchWikimedia(query) {
   const params = new URLSearchParams({
     action: "query",
     generator: "search",
-    gsrsearch: query + " filetype:bitmap",
+    gsrsearch: query,
     gsrnamespace: "6",
     gsrlimit: "12",
     prop: "imageinfo",
-    iiprop: "url|extmetadata",
+    iiprop: "url",
     iiurlwidth: "500",
-    format: "json",
-    origin: "*"
+    format: "json"
   });
 
   const response = await fetch(
     "https://commons.wikimedia.org/w/api.php?" + params,
     {
       headers: {
-        "User-Agent": "EDITH-AI/5.0 (image search)"
+        "User-Agent": "EDITH-AI/6.0 (image search)",
+        Accept: "application/json"
       },
-      signal: AbortSignal.timeout(12000)
+      signal: AbortSignal.timeout(20000)
     }
   );
 
   if (!response.ok) {
-    throw new Error("Wikimedia unavailable: " + response.status);
+    throw new Error("Wikimedia HTTP " + response.status);
   }
 
   const data = await response.json();
-  const pages = Object.values(data.query?.pages || {});
+
+  const pages = Object.values(
+    data.query?.pages || {}
+  );
 
   return pages
     .filter(page => page.imageinfo?.[0]?.url)
     .map(page => {
       const info = page.imageinfo[0];
-      const metadata = info.extmetadata || {};
 
       return {
-        title: page.title || "Wikimedia image",
+        title: page.title || "Image",
         url: info.url,
         thumbnail: info.thumburl || info.url,
-        creator: metadata.Artist?.value || "Unknown",
-        license: metadata.LicenseShortName?.value || "Unknown",
+        creator: "Wikimedia contributor",
+        license: "See source page",
         source: info.descriptionurl || "",
         provider: "Wikimedia"
       };
     });
 }
+
+// ========================================
+// EDITH IMAGE SEARCH V6
+// ========================================
 
 app.get("/api/images", async (req, res) => {
   const query = String(req.query.q || "").trim();
@@ -351,14 +349,22 @@ app.get("/api/images", async (req, res) => {
   for (const provider of providers) {
     try {
       const results = await provider.search(query);
+
+      console.log(
+        provider.name + " returned " + results.length + " images."
+      );
+
       images.push(...results);
     } catch (error) {
       console.error(
-        provider.name + " image search error:",
+        provider.name + " error:",
         error.message
       );
 
-      errors.push(provider.name);
+      errors.push({
+        provider: provider.name,
+        error: error.message
+      });
     }
   }
 
@@ -366,36 +372,32 @@ app.get("/api/images", async (req, res) => {
   const seen = new Set();
 
   for (const item of images) {
-    const key = item.url;
-
-    if (key && !seen.has(key)) {
-      seen.add(key);
-      uniqueImages.push(item);
+    if (!item.url || seen.has(item.url)) {
+      continue;
     }
+
+    seen.add(item.url);
+    uniqueImages.push(item);
   }
 
   if (uniqueImages.length === 0) {
     return res.status(503).json({
       success: false,
-      version: "5",
-      error: "All image providers are temporarily unavailable.",
+      version: "6",
+      error: "No images were found. Image providers may be unavailable.",
       failedProviders: errors
     });
   }
 
   return res.json({
     success: true,
-    version: "5",
+    version: "6",
     query,
     totalResults: uniqueImages.length,
     failedProviders: errors,
     images: uniqueImages.slice(0, 20)
   });
 });
-
-
-
-
 
 // ========================================
 // CHAT WITH EDITH
@@ -441,7 +443,7 @@ app.post("/api/chat", async (req, res) => {
       if (image.length > 14 * 1024 * 1024) {
         return res.status(413).json({
           success: false,
-          error: "That image is too large. Please choose a smaller one."
+          error: "That image is too large."
         });
       }
     }
@@ -665,7 +667,7 @@ app.use((error, req, res, next) => {
 // ========================================
 
 app.listen(PORT, () => {
-  console.log(`EDITH online on port ${PORT}`);
+  console.log(`EDITH V6 online on port ${PORT}`);
 
   const missing = checkConfiguration();
 
