@@ -229,82 +229,170 @@ app.post("/api/memory", async (req, res) => {
 
 
 
+
 // ========================================
-// EDITH IMAGE SEARCH - OPENVERSE
+// EDITH IMAGE SEARCH V5
+// MULTI-PROVIDER FALLBACK
 // ========================================
+
+async function searchOpenverse(query) {
+  const params = new URLSearchParams({
+    q: query,
+    page_size: "12"
+  });
+
+  const response = await fetch(
+    "https://api.openverse.org/v1/images/?" + params,
+    {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12000)
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error("Openverse unavailable: " + response.status);
+  }
+
+  const data = await response.json();
+
+  return (data.results || [])
+    .filter(item => item.url && !item.mature)
+    .map(item => ({
+      title: item.title || "Untitled image",
+      url: item.url,
+      thumbnail: item.thumbnail || item.url,
+      creator: item.creator || "Unknown",
+      license: item.license || "Unknown",
+      source: item.foreign_landing_url || item.detail_url,
+      provider: "Openverse"
+    }));
+}
+
+async function searchWikimedia(query) {
+  const params = new URLSearchParams({
+    action: "query",
+    generator: "search",
+    gsrsearch: query + " filetype:bitmap",
+    gsrnamespace: "6",
+    gsrlimit: "12",
+    prop: "imageinfo",
+    iiprop: "url|extmetadata",
+    iiurlwidth: "500",
+    format: "json",
+    origin: "*"
+  });
+
+  const response = await fetch(
+    "https://commons.wikimedia.org/w/api.php?" + params,
+    {
+      headers: {
+        "User-Agent": "EDITH-AI/5.0 (image search)"
+      },
+      signal: AbortSignal.timeout(12000)
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error("Wikimedia unavailable: " + response.status);
+  }
+
+  const data = await response.json();
+  const pages = Object.values(data.query?.pages || {});
+
+  return pages
+    .filter(page => page.imageinfo?.[0]?.url)
+    .map(page => {
+      const info = page.imageinfo[0];
+      const metadata = info.extmetadata || {};
+
+      return {
+        title: page.title || "Wikimedia image",
+        url: info.url,
+        thumbnail: info.thumburl || info.url,
+        creator: metadata.Artist?.value || "Unknown",
+        license: metadata.LicenseShortName?.value || "Unknown",
+        source: info.descriptionurl || "",
+        provider: "Wikimedia"
+      };
+    });
+}
 
 app.get("/api/images", async (req, res) => {
-  try {
-    const query = String(req.query.q || "").trim();
+  const query = String(req.query.q || "").trim();
 
-    if (!query) {
-      return res.status(400).json({
-        success: false,
-        error: "Enter an image search."
-      });
-    }
-
-    if (query.length > 150) {
-      return res.status(400).json({
-        success: false,
-        error: "Search is too long."
-      });
-    }
-
-    const params = new URLSearchParams({
-      q: query,
-      page_size: "12"
-    });
-
-    const response = await fetch(
-      "https://api.openverse.org/v1/images/?" + params,
-      {
-        headers: {
-          Accept: "application/json"
-        },
-        signal: AbortSignal.timeout(20000)
-      }
-    );
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      console.error("Openverse error:", data);
-
-      return res.status(503).json({
-        success: false,
-        error: "Image provider is temporarily unavailable."
-      });
-    }
-
-    const images = (data.results || [])
-      .filter(item => item.url && !item.mature)
-      .map(item => ({
-        title: item.title || "Untitled image",
-        url: item.url,
-        thumbnail: item.thumbnail || item.url,
-        creator: item.creator || "Unknown",
-        license: item.license || "Unknown",
-        source: item.foreign_landing_url || item.detail_url
-      }));
-
-    return res.json({
-      success: true,
-      version: "4",
-      query,
-      totalResults: images.length,
-      images
-    });
-
-  } catch (error) {
-    console.error("EDITH Openverse search:", error);
-
-    return res.status(503).json({
+  if (!query) {
+    return res.status(400).json({
       success: false,
-      error: "Image search failed. Please try again."
+      error: "Enter an image search."
     });
   }
+
+  if (query.length > 150) {
+    return res.status(400).json({
+      success: false,
+      error: "Search is too long."
+    });
+  }
+
+  const providers = [
+    {
+      name: "Openverse",
+      search: searchOpenverse
+    },
+    {
+      name: "Wikimedia",
+      search: searchWikimedia
+    }
+  ];
+
+  const images = [];
+  const errors = [];
+
+  for (const provider of providers) {
+    try {
+      const results = await provider.search(query);
+      images.push(...results);
+    } catch (error) {
+      console.error(
+        provider.name + " image search error:",
+        error.message
+      );
+
+      errors.push(provider.name);
+    }
+  }
+
+  const uniqueImages = [];
+  const seen = new Set();
+
+  for (const item of images) {
+    const key = item.url;
+
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      uniqueImages.push(item);
+    }
+  }
+
+  if (uniqueImages.length === 0) {
+    return res.status(503).json({
+      success: false,
+      version: "5",
+      error: "All image providers are temporarily unavailable.",
+      failedProviders: errors
+    });
+  }
+
+  return res.json({
+    success: true,
+    version: "5",
+    query,
+    totalResults: uniqueImages.length,
+    failedProviders: errors,
+    images: uniqueImages.slice(0, 20)
+  });
 });
+
 
 
 
