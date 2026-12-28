@@ -1,11 +1,11 @@
 
 import { createClient } from "@supabase/supabase-
 const SUPABASE_URL = "https://qeecgkzeqxywhtlqulkb.supabase.co";
+const SUPABASE_URL = "https://qeecgkzeqxywhtlqulkb.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_Yv57RqzYgsp1wYvoFEXaJg_vlKRBvtQ";
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#app");
 
 app.innerHTML = `
