@@ -1,11 +1,10 @@
+
 import { createClient } from "@supabase/supabase-js";
 
 const SUPABASE_URL = "https://qeecgkzeqxywhtlqulkb.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_Yv57RqzYgsp1wYvoFEXaJg_vlKRBvtQ";
+const SUPABASE_ANON_KEY = "sb_publishable_Yv57RqzYgsp1wYvoFEXaJg_vl";
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-const app = document.querySelector("#app");
-
 const app = document.querySelector("#app");
 
 app.innerHTML = `
@@ -258,8 +257,10 @@ button:disabled { opacity: .5; }
 
   <section id="authBox">
     <h2 id="authTitle">CREATOR LOGIN 🔐</h2>
-    <input id="authEmail" class="authInput" type="email" placeholder="Your email address">
-    <input id="authPassword" class="authInput" type="password" placeholder="Password (at least 6 characters)">
+    <input id="authEmail" class="authInput" type="email"
+      placeholder="Your email address">
+    <input id="authPassword" class="authInput" type="password"
+      placeholder="Password (at least 6 characters)">
     <button id="authSubmit" class="authButton">SIGN IN</button>
     <button id="switchAuth">Create a new account</button>
     <div id="authStatus"></div>
@@ -280,7 +281,8 @@ button:disabled { opacity: .5; }
 
     <div id="controls">
       <div id="inputrow">
-        <input id="messageInput" placeholder="Talk to EDITH..." autocomplete="off">
+        <input id="messageInput" placeholder="Talk to EDITH..."
+          autocomplete="off">
         <button id="imageBtn" title="Search images">🖼️</button>
         <button id="webBtn" title="Search the web">🌐</button>
         <button id="sendBtn" title="Send">➤</button>
@@ -342,7 +344,10 @@ switchAuth.addEventListener("click", () => {
     ? "Already have an account? Sign in"
     : "Create a new account";
 
-  authPassword.autocomplete = isSignUp ? "new-password" : "current-password";
+  authPassword.autocomplete = isSignUp
+    ? "new-password"
+    : "current-password";
+
   authStatus.textContent = "";
 });
 
@@ -365,13 +370,25 @@ authSubmit.addEventListener("click", async () => {
 
   try {
     if (isSignUp) {
-      const { data, error } = await supabase.auth.signUp({ email, password });
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password
+      });
+
       if (error) throw error;
 
-      if (data.session) showChat(data.session);
-      else authStatus.textContent = "Account created! Check your email to confirm, then sign in.";
+      if (data.session) {
+        showChat(data.session);
+      } else {
+        authStatus.textContent =
+          "Account created! Check your email to confirm, then sign in.";
+      }
     } else {
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password
+      });
+
       if (error) throw error;
       showChat(data.session);
     }
@@ -401,15 +418,15 @@ supabase.auth.onAuthStateChange((event, session) => {
 function addMessage(text, sender) {
   const message = document.createElement("div");
   message.className = "message " + sender;
-  message.textContent = (sender === "edith" ? "EDITH: " : "YOU: ") + text;
+  message.textContent =
+    (sender === "edith" ? "EDITH: " : "YOU: ") + text;
+
   messages.appendChild(message);
   messages.scrollTop = messages.scrollHeight;
   return message;
 }
 
-// ========================================
 // IMAGE QUERY CLEANER
-// ========================================
 
 function getImageQuery(text) {
   let query = String(text || "").trim();
@@ -422,7 +439,6 @@ function getImageQuery(text) {
   }
 
   query = query.replace(/[?.!]+$/, "").trim();
-
   return query || null;
 }
 
@@ -430,9 +446,7 @@ function looksLikeImageRequest(text) {
   return /\b(show|find|get|search)\b.*\b(picture|pictures|photo|photos|image|images)\b/i.test(text);
 }
 
-// ========================================
 // IMAGE SEARCH V10
-// ========================================
 
 async function searchImages(query) {
   if (!currentSession) {
@@ -474,176 +488,4 @@ async function searchImages(query) {
     const images = Array.isArray(data.images) ? data.images : [];
 
     if (!images.length) {
-      addMessage("I couldn't find pictures for " + query + ".", "edith");
-      statusText.textContent = "SYSTEM ONLINE";
-      return;
-    }
-
-    const introduction = document.createElement("div");
-    introduction.className = "message edith";
-    introduction.textContent =
-      "I found " + images.length + " pictures of " + query + ".";
-
-    messages.appendChild(introduction);
-
-    const grid = document.createElement("div");
-    grid.className = "imageGrid";
-
-    images.forEach(item => {
-      if (!item.url) return;
-
-      const card = document.createElement("div");
-      card.className = "imageCard";
-
-      const img = document.createElement("img");
-      img.alt = item.title || query;
-      img.loading = "lazy";
-
-      img.onerror = () => {
-        img.remove();
-
-        const fallback = document.createElement("div");
-        fallback.className = "imageFallback";
-        fallback.textContent = "Image unavailable. Open source below.";
-        card.insertBefore(fallback, card.firstChild);
-      };
-
-      img.src = item.thumbnail || item.url;
-
-      const title = document.createElement("div");
-      title.className = "imageTitle";
-      title.textContent = item.title || "Image";
-
-      const source = document.createElement("div");
-      source.className = "imageSource";
-
-      if (item.source && /^https?:\/\//i.test(item.source)) {
-        const link = document.createElement("a");
-        link.href = item.source;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.textContent = "View source";
-        source.appendChild(link);
-      } else {
-        source.textContent = item.provider || "Image result";
-      }
-
-      card.appendChild(img);
-      card.appendChild(title);
-      card.appendChild(source);
-      grid.appendChild(card);
-    });
-
-    messages.appendChild(grid);
-    messages.scrollTop = messages.scrollHeight;
-
-    statusText.textContent = "IMAGE SEARCH COMPLETE";
-
-  } catch (error) {
-    console.error("EDITH image search:", error);
-
-    loading.textContent =
-      "EDITH: I couldn't load the pictures. " + error.message;
-
-    statusText.textContent = "IMAGE SEARCH ERROR";
-  }
-}
-
-// ========================================
-// NORMAL CHAT
-// ========================================
-
-async function sendMessage(text, webSearch = false) {
-  text = String(text || "").trim();
-
-  if (!text) return;
-
-  if (!currentSession) {
-    showLogin();
-    return;
-  }
-
-  if (looksLikeImageRequest(text)) {
-    await searchImages(text);
-    return;
-  }
-
-  addMessage(text, "user");
-  input.value = "";
-  statusText.textContent = "EDITH IS THINKING...";
-
-  const loading = addMessage("Thinking...", "edith");
-
-  try {
-    const response = await fetch("/api/chat", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${currentSession.access_token}`
-      },
-      body: JSON.stringify({
-        message: text,
-        webSearch,
-        sessionId: currentSession.user.id
-      })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.error || "Server error: " + response.status);
-    }
-
-    const reply =
-      data.reply || data.response || data.answer || data.content || data.message;
-
-    if (!reply) throw new Error("Empty response");
-
-    loading.textContent = "EDITH: " + reply;
-    statusText.textContent = "SYSTEM ONLINE";
-    messages.scrollTop = messages.scrollHeight;
-
-  } catch (error) {
-    console.error(error);
-    loading.textContent = "EDITH: I cannot connect to my AI server. Please try again.";
-    statusText.textContent = "CONNECTION ERROR";
-  }
-}
-
-// ========================================
-// BUTTONS
-// ========================================
-
-sendBtn.addEventListener("click", () => sendMessage(input.value));
-
-webBtn.addEventListener("click", () => sendMessage(input.value, true));
-
-imageBtn.addEventListener("click", () => {
-  if (!input.value.trim()) {
-    statusText.textContent = "ENTER WHAT PICTURE TO FIND";
-    return;
-  }
-
-  searchImages(input.value);
-});
-
-input.addEventListener("keydown", event => {
-  if (event.key === "Enter") sendMessage(input.value);
-});
-
-// ========================================
-// RESTORE LOGIN
-// ========================================
-
-supabase.auth.getSession().then(({ data, error }) => {
-  if (error) {
-    console.error("Session error:", error.message);
-    showLogin();
-    return;
-  }
-
-  if (data.session) showChat(data.session);
-  else showLogin();
-});
-
-console.log("EDITH V10 image interface online.");
+      addMessage("I couldn't find pictu
